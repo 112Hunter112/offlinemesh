@@ -39,7 +39,7 @@ async function check(name, fn) {
 
 function desktop(n, args) {
   const out = [];
-  const p = spawn('java', ['-cp', path.join(lib, '*'), 'mesh.desktop.MainKt', '--data', path.join(tmp, n), '--no-discovery', ...args.map(String)],
+  const p = spawn(process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java', ['-cp', path.join(lib, '*'), 'mesh.desktop.MainKt', '--data', path.join(tmp, n), '--no-discovery', ...args.map(String)],
     { stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => out.push(String(d)));
   p.stderr.on('data', (d) => out.push(String(d)));

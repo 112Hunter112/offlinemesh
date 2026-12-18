@@ -22,7 +22,7 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const msg = (m) => ({ id: m.id, from: m.from, to: m.to ?? null, text: m.text, lamport: m.lamport, tsMs: m.tsMs, mine: m.mine, status: m.status,
   hops: m.hops ?? 0, via: m.via ?? null, img: m.img ?? null, group: m.group ?? null, delivered: m.delivered ?? null, total: m.total ?? null, rerouteVia: null });
 
-export function createWebNode({ url, storage, powMine, WebSocket: WS = globalThis.WebSocket, now = Date.now }) {
+export function createWebNode({ url, storage, powMine, WebSocket: WS = globalThis.WebSocket, now = Date.now, handshakeMs = 5000 }) {
   const get = (k) => (storage.getItem ? storage.getItem(k) : storage.get(k)) ?? null;
   const set = (k, v) => (storage.setItem ? storage.setItem(k, v) : storage.set(k, v));
   const pow = powMine || (async (core, bits) => M.powMine(core, bits));
@@ -175,7 +175,7 @@ export function createWebNode({ url, storage, powMine, WebSocket: WS = globalThi
     conn++; authed = false; host = null; hostPub = null; myNonce = M.randomBytes(16); lastRx = now();
     wanted.clear(); outQ.length = 0;
     for (const o of outbox.values()) o.served = false;
-    later(5_000, () => { if (ws === s && !authed) drop(); });   // WebKit 308073: ws:// to a LAN IP can stay CONNECTING for ever
+    later(handshakeMs, () => { if (ws === s && !authed) drop(); });   // WebKit 308073: ws:// to a LAN IP can stay CONNECTING for ever
     s.onopen = () => { if (ws === s) frame({ t: 'hello', pub: me.pub, nonce: myNonce }); };
     s.onmessage = (ev) => {
       if (ws !== s || typeof ev.data === 'string') return;   // text messages are ignored, as on the host

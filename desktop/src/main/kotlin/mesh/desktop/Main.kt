@@ -10,13 +10,13 @@ import mesh.ui.WebTransport
 import java.io.File
 import kotlin.system.exitProcess
 
-const val USAGE = "usage: desktop --data <dir> --ui-port <n> --listen <n> [--peer host:port]... [--no-discovery] [--guest-port <n>] [--apk <file>]"
+const val USAGE = "usage: desktop --data <dir> --ui-port <n> --listen <n> [--peer host:port]... [--no-discovery] [--local-only] [--guest-port <n>] [--apk <file>]"
 
-class Args(val data: File, val uiPort: Int, val listen: Int, val peers: List<String>, val discovery: Boolean, val guestPort: Int? = null, val apk: File? = null)
+class Args(val data: File, val uiPort: Int, val listen: Int, val peers: List<String>, val discovery: Boolean, val guestPort: Int? = null, val apk: File? = null, val localOnly: Boolean = false)
 
 fun parseArgs(a: Array<String>): Args {
     var data: File? = null; var ui: Int? = null; var listen: Int? = null
-    val peers = mutableListOf<String>(); var discovery = true; var guest: Int? = null; var apk: File? = null
+    val peers = mutableListOf<String>(); var discovery = true; var localOnly = false; var guest: Int? = null; var apk: File? = null
     var i = 0
     fun value(): String = a.getOrNull(++i) ?: throw IllegalArgumentException("${a[i - 1]} needs a value")
     fun port(): Int = value().toIntOrNull()?.takeIf { it in 1..65535 } ?: throw IllegalArgumentException("bad port: ${a[i]}")
@@ -28,6 +28,7 @@ fun parseArgs(a: Array<String>): Args {
             "--peer" -> peers += value().also {
                 require(Regex("""[^:\s]+:\d{1,5}""").matches(it)) { "bad peer (want host:port): $it" }
             }
+            "--local-only" -> { localOnly = true; discovery = false }
             "--no-discovery" -> discovery = false
             "--guest-port" -> guest = port()
             "--apk" -> apk = File(value()).also { require(it.isFile) { "no such file: $it" } }
@@ -35,11 +36,14 @@ fun parseArgs(a: Array<String>): Args {
         }
         i++
     }
+    require(!localOnly || (guest == null && peers.all { it.substringBefore(':') == "127.0.0.1" })) {
+        "--local-only requires 127.0.0.1 peers and no guest port"
+    }
     return Args(
         data ?: throw IllegalArgumentException("--data is required"),
         ui ?: throw IllegalArgumentException("--ui-port is required"),
         listen ?: throw IllegalArgumentException("--listen is required"),
-        peers, discovery, guest, apk,
+        peers, discovery, guest, apk, localOnly,
     )
 }
 
@@ -48,7 +52,7 @@ fun main(argv: Array<String>) {
         System.err.println(e.message); System.err.println(USAGE); exitProcess(2)
     }
     val identity = Identity.loadOrCreate(args.data)
-    val lan = LanTransport(args.listen, args.peers, if (args.discovery) ByteArray(0) else null)
+    val lan = LanTransport(args.listen, args.peers, if (args.discovery) ByteArray(0) else null, loopbackOnly = args.localOnly)
     val web = WebTransport()
     val node = MeshNode(args.data, ExecutorScheduler(), listOf(lan, web))
     val guest = args.guestPort?.let { GuestServer(node, it, web, args.apk) }
@@ -59,5 +63,10 @@ fun main(argv: Array<String>) {
     println("node ${identity.idHex} ui http://127.0.0.1:${args.uiPort}/ lan :${args.listen} peers ${args.peers}")
     guest?.let { g -> println("guest ${g.urls().joinToString(" ")} (browser mesh node: ws /mesh?pin=${g.pin})") }
     Runtime.getRuntime().addShutdownHook(Thread { guest?.stop(); ui.stop(); node.stop() })
+    // The simulator owns the pipe. EOF also covers closing the console or losing the launcher.
+    if (args.localOnly) {
+        while (System.`in`.read() != -1) { /* wait for the simulator to exit */ }
+        exitProcess(0)
+    }
     Thread.currentThread().join()
 }
