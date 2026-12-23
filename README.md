@@ -107,7 +107,7 @@ scripts/deploy-all.sh                # install and launch on every adb device
 
 Planned work. None of it is in the demo build, and none of it is claimed to work.
 
-- **Real-phone runs:** a full test on the three real phones, with Bluetooth range (including long-range mode where the phone has it) and proof-of-work timing.
+- **Real-phone measurements:** record the acceptance checks, Bluetooth range (including long-range mode where the phone has it) and proof-of-work timing from real phones in `docs/NUMBERS.md`.
 - **Phase B, protocol upgrades (planned):** a sync fingerprint so in-sync neighbours skip the ID exchange; separate signing and encryption keys; forward secrecy through rotating signed encryption keys; per-link encryption between neighbours; Sender Keys so a group message is one ciphertext instead of one DM per member; a post-quantum hybrid (ML-KEM-768 + P-256) for DMs.
 - **Phase C, platform work (planned):** identity keys in the Android hardware keystore (StrongBox where present); Wi-Fi Aware as a faster phone-to-phone link; store readiness (current targetSdk, F-Droid metadata, a licence).
 - **iPhone as a full node (prototype, never run):** iPhones join as browser guests today and cannot relay. `apple/` has a Core Bluetooth prototype that still has to be built with Apple's SDK and tested on a phone.
@@ -117,4 +117,4 @@ Planned work. None of it is in the demo build, and none of it is claimed to work
 
 ## Status
 
-The simulator, desktop nodes and four Android emulators pass all eight acceptance checks. One run on two real phones plus a laptop passed six of seven checks; the seventh failed because the phone's battery saving stopped the app. Details in `docs/NUMBERS.md`.
+The simulator, desktop nodes and four Android emulators pass all eight acceptance checks. One run on two real phones plus a laptop passed six of seven checks; the seventh failed because the phone's battery saving stopped the app. Details in `docs/NUMBERS.md`. The team has since tested on four real phones; those results have not been written up there yet.
