@@ -34,6 +34,7 @@ class LanTransport(
     private val listenPort: Int,
     private val staticPeers: List<String> = emptyList(),
     private val discoveryPrefix: ByteArray? = null,
+    private val loopbackOnly: Boolean = false,
 ) : Transport {
     override val name = "lan"
 
@@ -59,7 +60,7 @@ class LanTransport(
     override fun start(listener: TransportListener) {
         this.listener = listener
         running.set(true)
-        val ss = ServerSocket(listenPort).also { server = it }
+        val ss = ServerSocket(listenPort, 50, if (loopbackOnly) InetAddress.getByName("127.0.0.1") else null).also { server = it }
         thread("lan-accept") {
             while (running.get()) {
                 val s = try { ss.accept() } catch (e: IOException) { break }
