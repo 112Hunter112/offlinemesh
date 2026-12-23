@@ -63,7 +63,7 @@ We say these out loud. They are not hidden.
 - **Clocks.** Rate limiting assumes phone clocks agree within about 20 seconds.
 - **64-bit message IDs.** Forging a message with someone else's ID costs about 2^64 hashes. A sender can make two of *its own* messages share an ID in about 2^32 tries (our arithmetic: about 15 minutes on one laptop core). It cannot do this to anyone else's messages.
 - **One key** is used for both signing and key agreement. No known attack, but it goes against NIST key-usage rules (SP 800-56A), and it means the encryption key cannot be rotated without changing identity.
-- **No forward secrecy.** A stolen private key decrypts all past DMs to and from that key. Meshtastic's DMs and bitchat's offline path have the same gap. Fixing it without a server is designed (rotating signed keys in presence), not built.
+- **No forward secrecy.** A stolen private key decrypts all past DMs to and from that key. Meshtastic's DMs and bitchat's offline path have the same gap. Fixing it without a server is designed (rotating keys sent to contacts, see `ARCHITECTURE_NEXT.md`), not built.
 - **Random IVs.** Each DM uses a random 96-bit IV. NIST SP 800-38D caps that at 2^32 messages per key, which a phone never approaches.
 - **Keys are software keys** in the app's private storage (`identity.bin`). Android Keystore or StrongBox would stop a rooted attacker from copying the key out (not from using it while in control of the phone).
 - **TTL reset.** A malicious relay can reset TTL to its starting value. Duplicate suppression still stops storms.

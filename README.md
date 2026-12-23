@@ -98,6 +98,8 @@ scripts/deploy-all.sh                # install and launch on every adb device
 ## Docs
 
 - `docs/THREATS.md`: threat model and honest limits.
+- `docs/ARCHITECTURE_NEXT.md`: design and test plan for the planned work below.
+- `docs/BACKLOG.md`: work that is left, in order.
 - `docs/NUMBERS.md`: every measured figure, and where it was measured (simulator, emulator, real phone).
 - `docs/DEMO.md`: demo script, fallback plan and booth setup.
 - `docs/DEVPOST.md`: project write-up.
