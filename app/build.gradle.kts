@@ -20,6 +20,7 @@ android {
     // deploy-all installs release: R8-shrunk, signed with the debug key so it installs over a debug build.
     buildTypes {
         release {
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("debug")

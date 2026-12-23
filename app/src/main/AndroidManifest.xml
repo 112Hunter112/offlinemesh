@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
@@ -39,6 +39,8 @@
                 <data android:scheme="content" android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
+        <!-- We embed DecoratedBarcodeView in QrActivity. No separate scanner app or beep. -->
+        <activity android:name="com.journeyapps.barcodescanner.CaptureActivity" tools:node="remove" />
         <activity android:name=".QrActivity" android:exported="false" android:label="QR hop" />
         <service android:name=".MeshService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <receiver android:name=".ReplyReceiver" android:exported="false" />
