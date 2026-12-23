@@ -1,0 +1,5 @@
+version: 1
+bundleID: com.offlinemesh.local.ios
+infoPath: Info.plist
+resources:
+  - Generated/mesh.html

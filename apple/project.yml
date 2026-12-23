@@ -1,0 +1,21 @@
+name: OfflineMesh
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  OfflineMesh:
+    type: application
+    platform: iOS
+    sources:
+      - path: Mesh.swift
+      - path: Generated/mesh.html
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.offlinemesh.local.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Find nearby OfflineMesh phones and exchange messages without internet."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
