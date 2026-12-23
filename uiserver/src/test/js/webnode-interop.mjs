@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { createWebNode } from '../../main/resources/web/meshnode.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -29,6 +30,16 @@ async function until(what, fn, ms = 45_000) {
     await sleep(300);
   }
 }
+// Mines in a worker, as webbackend.js does in a browser, so the node keeps answering its host meanwhile.
+const coreUrl = new URL('../../main/resources/web/meshcore.js', import.meta.url).href;
+const powMine = (core, bits) => new Promise((resolve, reject) => {
+  const w = new Worker(`const { parentPort, workerData: d } = require('node:worker_threads');
+    import(d.coreUrl).then((M) => parentPort.postMessage(M.powMine(d.core, d.bits)));`, { eval: true, workerData: { coreUrl, core, bits } });
+  w.once('message', resolve).once('error', reject);
+  w.unref();
+});
+// A photo needs 22 bits of work per member: about 11 s each in JavaScript on a laptop, with a long random tail.
+const PHOTO_MS = 240_000;
 async function check(name, fn) {
   const t0 = Date.now();
   try { await fn(); console.log(`PASS ${name} (${Date.now() - t0} ms)`); } catch (e) {
@@ -77,7 +88,7 @@ try {
   // The JS node, with an in-memory storage like localStorage.
   const store = new Map();
   const events = [];
-  web = createWebNode({ url: `ws://127.0.0.1:${hGuest}/mesh?pin=${pin}`, storage: store });
+  web = createWebNode({ url: `ws://127.0.0.1:${hGuest}/mesh?pin=${pin}`, storage: store, powMine });
   web.onEvent((ev) => events.push(ev));
   const jsId = web.id;
   const seenEv = (pred) => events.find(pred);
@@ -140,9 +151,9 @@ try {
     const jpg = (seed) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(30_000, seed)]).toString('base64');
     const fromJs = jpg(1), fromF = jpg(2);
     web.cmd({ t: 'gmsg', group: gid, img: fromJs });
-    for (const n of [h, f]) await until('photo reached', async () => ((await n.snap()).gdms[gid] || []).some((m) => m.img === fromJs && m.from === jsId));
+    for (const n of [h, f]) await until('photo reached', async () => ((await n.snap()).gdms[gid] || []).some((m) => m.img === fromJs && m.from === jsId), PHOTO_MS);
     const own = seenEv((e) => e.t === 'msg' && e.msg.group === gid && e.msg.img === fromJs).msg;
-    await until('JS gstatus 2/2', () => seenEv((e) => e.t === 'gstatus' && e.id === own.id && e.delivered === 2 && e.total === 2));
+    await until('JS gstatus 2/2', () => seenEv((e) => e.t === 'gstatus' && e.id === own.id && e.delivered === 2 && e.total === 2), PHOTO_MS);
     await f.cmd({ t: 'gmsg', group: gid, img: fromF });
     await until('JS got F photo', () => seenEv((e) => e.t === 'msg' && e.msg.group === gid && e.msg.img === fromF && e.msg.from === fId));
     await until('F gstatus 2/2', async () => ((await f.snap()).gdms[gid] || []).some((m) => m.img === fromF && m.delivered === 2 && m.total === 2));
@@ -157,7 +168,7 @@ try {
   await check('reload: same identity and messages from storage, reconnects', async () => {
     const n = web.snapshot().feed.length + Object.values(web.snapshot().dms).flat().length;
     web.stop();
-    web = createWebNode({ url: `ws://127.0.0.1:${hGuest}/mesh?pin=${pin}`, storage: store });
+    web = createWebNode({ url: `ws://127.0.0.1:${hGuest}/mesh?pin=${pin}`, storage: store, powMine });
     const s = web.snapshot();
     if (s.self.id !== jsId) throw new Error('new identity after reload');
     if (s.feed.length + Object.values(s.dms).flat().length !== n) throw new Error('messages lost');
@@ -167,12 +178,12 @@ try {
   await check('offline DM is kept in storage and delivered after reconnect', async () => {
     web.stop();
     const dead = await freePort();
-    web = createWebNode({ url: `ws://127.0.0.1:${dead}/mesh`, storage: store });
+    web = createWebNode({ url: `ws://127.0.0.1:${dead}/mesh`, storage: store, powMine });
     web.cmd({ t: 'dm', to: fId, text: 'queued while offline' });
     await until('queued', () => web.snapshot().dms[fId]?.some((m) => m.text === 'queued while offline' && m.status === 'QUEUED'));
     web.stop();
     await sleep(500);   // past the debounced save
-    web = createWebNode({ url: `ws://127.0.0.1:${hGuest}/mesh?pin=${pin}`, storage: store });
+    web = createWebNode({ url: `ws://127.0.0.1:${hGuest}/mesh?pin=${pin}`, storage: store, powMine });
     await until('F got it', async () => ((await f.snap()).dms[jsId] || []).some((m) => m.text === 'queued while offline'));
     await until('DELIVERED', () => web.snapshot().dms[fId]?.some((m) => m.text === 'queued while offline' && m.status === 'DELIVERED'));
   });
