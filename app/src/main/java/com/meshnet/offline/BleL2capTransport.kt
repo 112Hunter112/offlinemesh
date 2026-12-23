@@ -32,7 +32,7 @@ import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
+import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -51,8 +51,8 @@ class ScanLimiter(private val max: Int = 4, private val windowMs: Long = 30_000)
     private val starts = java.util.ArrayDeque<Long>()
     /** 0 = start allowed now (and recorded); otherwise ms to wait before asking again. */
     @Synchronized fun acquire(now: Long): Long {
-        while (starts.isNotEmpty() && now - starts.peekFirst() >= windowMs) starts.pollFirst()
-        if (starts.size >= max) return starts.peekFirst() + windowMs - now
+        while (starts.isNotEmpty() && now - starts.first >= windowMs) starts.pollFirst()
+        if (starts.size >= max) return starts.first + windowMs - now
         starts.addLast(now); return 0
     }
 }
@@ -86,15 +86,16 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
     private val adapter: BluetoothAdapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
     private val running = AtomicBoolean(false)
     private val links = ConcurrentHashMap<LinkId, Link>()
-    private val dialing = ConcurrentHashMap.newKeySet<String>()   // hex advert tags of peers with a dialer (or its live link) alive
+    private val slots = DialSlots(C.MAX_LINKS)
     private val ids = AtomicInteger()
-    private val pending = AtomicInteger()   // dialers not yet connected; a connected dialer is already in links
     private lateinit var listener: TransportListener
     @Volatile private var server: BluetoothServerSocket? = null
     private val coded = longRange && adapter.isLeCodedPhySupported && adapter.isLeExtendedAdvertisingSupported
     private val seen = ConcurrentHashMap<String, String>()   // address -> " rssi -61[ phy coded]" from its last scan result (U1)
-    private val scanKick = java.util.concurrent.LinkedBlockingQueue<String>()   // reasons to restart the scan now
+    private val scanKick = ArrayBlockingQueue<String>(1)   // reasons to restart the scan now
     private val tag = newAdvertTag()   // advertised for the dial tie-break only; Switchable builds a new instance per start
+
+    private val localKey = advertKey(tag)
 
     override fun start(listener: TransportListener) {
         this.listener = listener
@@ -103,7 +104,7 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
         thread("ble-scan") { scanLoop() }
     }
 
-    override fun stop() {
+    @Synchronized override fun stop() {
         running.set(false)
         scanKick.offer("stop")   // wakes scanLoop so it exits
         runCatching { adapter.bluetoothLeScanner?.stopScan(scanCb) }
@@ -173,26 +174,18 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
         override fun onScanResult(type: Int, r: ScanResult) {
             val sd = r.scanRecord?.getServiceData(MESH_SERVICE_UUID)
             if (sd == null || sd.size != 6 || !running.get()) return
-            val peer = sd.copyOf(4)
+            val peer = advertKey(sd)
             if (seen.size > 64) seen.clear()   // rotating or spoofed addresses must not grow the map
             seen[r.device.address] = " rssi ${r.rssi}" + if (coded) " phy ${phyName(r.primaryPhy)}" else ""
-            if (adapter.bluetoothLeAdvertiser != null && !prefixLess(tag, peer)) return   // tie-break; also skips ourselves
+            if (adapter.bluetoothLeAdvertiser != null && localKey >= peer) return   // tie-break; also skips ourselves
             // One dialer per tag, not per address: Android rotates private addresses (~15 min), and an address key
             // re-dials an already-linked peer forever (seen on emulators: 870 duplicate links in 10 min). A spoofed tag
             // only holds the slot until core rejects its hello; the global cap below bounds spoofed dialers.
-            val key = hex(peer)
-            if (links.size + pending.get() >= C.MAX_LINKS || !dialing.add(key)) return   // global cap: spoofed adverts cannot spawn unbounded dialers
-            pending.incrementAndGet()
-            thread("ble-dial-$key") {
-                val counted = AtomicBoolean(true)
-                val connected = { if (counted.getAndSet(false)) pending.decrementAndGet() }
-                val t0 = System.currentTimeMillis()
-                try {
-                    dial(r.device, decodePsm(sd), connected)
-                    // Core closes links it will not keep (banned peer, duplicate); without a pause the next scan result
-                    // redials at once, forever (seen: 342 dials to a banned peer). Hold the tag slot for a while.
-                    if (!counted.get() && System.currentTimeMillis() - t0 < SHORT_LINK_MS) sleep(REDIAL_COOLDOWN_MS)
-                } finally { connected(); dialing.remove(key) }
+            if (!slots.reserve(peer, links.size, SystemClock.elapsedRealtime())) return
+            val device = r.device
+            val psm = decodePsm(sd)
+            thread("ble-dial-$peer") {
+                try { dial(device, psm, peer) } finally { slots.finishAttempt(peer) }
             }
         }
         override fun onScanFailed(code: Int) { Log.e(TAG, "ble scan failed code=$code") }
@@ -206,7 +199,8 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
             var wait = scanLimiter.acquire(android.os.SystemClock.elapsedRealtime())
             while (wait > 0 && running.get()) {
                 Log.i(TAG, "ble scan start deferred ${wait}ms (max 4 per 30 s)")
-                sleep(wait); wait = scanLimiter.acquire(android.os.SystemClock.elapsedRealtime())
+                sleep(wait); if (!running.get()) return
+                wait = scanLimiter.acquire(android.os.SystemClock.elapsedRealtime())
             }
             if (!running.get()) return
             scanKick.clear()   // kicks that arrived while waiting are covered by this start
@@ -225,8 +219,8 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
         runCatching { scanner.startScan(listOf(filter), settings, scanCb) }.onFailure { Log.e(TAG, "ble scan start failed: $it") }
     }
 
-    /** Uses the BluetoothDevice from the scan result (its random address type matters). Returns when the link ends or 5 attempts fail. */
-    private fun dial(dev: BluetoothDevice, psm: Int, connected: () -> Unit) {
+    /** Uses the BluetoothDevice from the scan result (its random address type matters). The link owns the tag after connect, freeing the dialer thread. */
+    private fun dial(dev: BluetoothDevice, psm: Int, peer: Long) {
         for (attempt in 0 until ATTEMPTS) {
             if (!running.get()) return
             val s = try { dev.createInsecureL2capChannel(psm) } catch (e: IOException) { Log.w(TAG, "ble channel create failed: $e"); return }
@@ -234,8 +228,7 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
             try {
                 s.connect(); watchdog.interrupt()
                 Log.i(TAG, "ble connected $dev psm=$psm attempt=$attempt")
-                connected()
-                open(s).done.await(); return
+                open(s, peer); return
             } catch (e: IOException) {
                 watchdog.interrupt(); runCatching { s.close() }
                 Log.w(TAG, "ble connect $dev attempt=$attempt failed: $e")
@@ -244,23 +237,25 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
         }
     }
 
-    private fun open(s: BluetoothSocket): Link {
-        val l = Link("ble${ids.incrementAndGet()}", s)
+    @Synchronized private fun open(s: BluetoothSocket, peer: Long? = null) {
+        if (!running.get() || links.size >= C.MAX_LINKS) { runCatching { s.close() }; return }
+        val l = Link("ble${ids.incrementAndGet()}", s, peer)
         links[l.id] = l
+        if (peer != null) slots.connected(peer)
         val desc = "ble ${s.remoteDevice.address}${seen[s.remoteDevice.address] ?: ""}"
         Log.i(TAG, "ble link up ${l.id} $desc")
         listener.onLinkUp(l.id, desc)
         l.startThreads()
-        return l
     }
 
-    private inner class Link(val id: LinkId, val socket: BluetoothSocket) {
+    private inner class Link(val id: LinkId, val socket: BluetoothSocket, val peer: Long?) {
         val queue = ArrayBlockingQueue<ByteArray>(QUEUE)
-        val done = CountDownLatch(1)
+        private val openedAt = SystemClock.elapsedRealtime()
         private val closed = AtomicBoolean(false)
         private lateinit var writer: Thread
 
-        fun startThreads() {
+        @Synchronized fun startThreads() {
+            if (closed.get()) return
             writer = thread("ble-w-$id") {
                 try { val out = BufferedOutputStream(socket.outputStream, 8192); while (true) Codec.writeFrame(out, queue.take()) } catch (e: Exception) { close() }
             }
@@ -272,15 +267,17 @@ class BleL2capTransport(ctx: Context, longRange: Boolean = false) : Transport {
         fun close() {
             if (!closed.compareAndSet(false, true)) return
             runCatching { socket.close() }
-            if (::writer.isInitialized) writer.interrupt()
+            synchronized(this) { if (::writer.isInitialized) writer.interrupt() }
             links.remove(id)
+            if (peer != null) {
+                val now = SystemClock.elapsedRealtime()
+                slots.closed(peer, if (now - openedAt < SHORT_LINK_MS) now + REDIAL_COOLDOWN_MS else 0)
+            }
             listener.onLinkDown(id)
-            done.countDown()
         }
     }
 
     private fun phyName(p: Int) = when (p) { BluetoothDevice.PHY_LE_1M -> "1m"; BluetoothDevice.PHY_LE_2M -> "2m"; BluetoothDevice.PHY_LE_CODED -> "coded"; else -> "$p" }
-    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
     private fun sleep(ms: Long) = try { Thread.sleep(ms) } catch (_: InterruptedException) {}
     private fun thread(name: String, body: () -> Unit) = Thread(body, name).apply { isDaemon = true; start() }
 }
