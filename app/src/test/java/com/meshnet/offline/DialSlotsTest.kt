@@ -22,6 +22,14 @@ class DialSlotsTest {
         assertTrue(slots.reserve(1, 0, 30))
     }
 
+    @Test fun otherPeersCannotPushOutACooldown() {
+        val slots = DialSlots(5)
+        slots.closed(1, 30_000)
+        for (tag in 2L..40L) slots.closed(tag, 30_000)
+        assertFalse(slots.reserve(1, 0, 29_999))
+        assertTrue(slots.reserve(1, 0, 30_000))
+    }
+
     @Test fun immediateCloseCannotReleaseNewAttempt() {
         val slots = DialSlots(2)
         assertTrue(slots.reserve(1, 0, 0))
