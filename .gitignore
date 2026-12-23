@@ -15,3 +15,14 @@ graphify-out/cache/
 .playwright-mcp/
 .claude/worktrees/
 .mesh-run/
+
+.kotlin/
+.serena/
+.mesh-sim/
+.mesh-sim-*/
+local-build/
+apple/Generated/
+apple/*.xcodeproj/
+apple/.build/
+apple/xtool/
+apple/.swiftpm/
