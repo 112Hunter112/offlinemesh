@@ -16,21 +16,40 @@
   section { display: flex; flex-direction: column; width: 400px; max-width: calc((100vw - 72px) / 3); min-width: 0; }
   h2 { font-size: 20px; font-weight: 800; margin-bottom: 6px; display: flex; align-items: baseline; gap: 8px; }
   h2 a { font-size: 13px; font-weight: 400; color: var(--muted); }
-  iframe { flex: 1; width: 100%; min-height: 0; border: 3px solid var(--ink); border-radius: 18px; background: #fff; }
+  iframe, .waiting { flex: 1; width: 100%; min-height: 0; border: 3px solid var(--ink); border-radius: 18px; background: #fff; }
+  .waiting { display: grid; place-content: center; gap: 10px; text-align: center; padding: 16px; line-height: 1.5; }
+  .waiting span { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
-<h1>Offline<span>Mesh</span><small>three nodes, live</small></h1>
+<h1>Offline<span>Mesh</span><small>Local demo</small></h1>
 <main id="nodes"></main>
 <script>
-  const ports = (new URLSearchParams(location.search).get("p") || "8081,8082,8083").split(",").filter(p => /^\d+$/.test(p)).slice(0, 3);
+  const ports = (new URLSearchParams(location.search).get("p") || "8181,8182,8183").split(",").filter(p => /^\d+$/.test(p) && +p > 0 && +p <= 65535).slice(0, 3);
   const labels = ["A", "B relay", "C"];
+  async function connect(panel, url, label) {
+    try {
+      // The local server allows cross-origin navigation but keeps its data private.
+      await fetch(url + "api/stats", {mode: "no-cors", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(4000)});
+    } catch {
+      setTimeout(() => connect(panel, url, label), 2000);
+      return;
+    }
+    const frame = document.createElement("iframe");
+    frame.title = "Node " + label;
+    frame.src = url;
+    panel.replaceWith(frame);
+  }
   for (const [i, p] of ports.entries()) {
     const url = `http://127.0.0.1:${p}/`;
     const s = document.createElement("section");
-    s.innerHTML = `<h2>${labels[i]} <a href="${url}" target="_blank">:${p}</a></h2><iframe src="${url}" title="Node ${labels[i]}"></iframe>`;
+    const hint = +p >= 8181 && +p <= 8190 ? "Run Start-Mesh.cmd and keep its window open." : "Check the node or its port forwarding.";
+    s.innerHTML = `<h2>${labels[i]} <a href="${url}" target="_blank">:${p}</a></h2>
+      <div class="waiting" role="status"><b>Waiting for ${labels[i]}</b><span>${hint} This panel will reconnect automatically.</span></div>`;
     document.getElementById("nodes").append(s);
+    connect(s.querySelector(".waiting"), url, labels[i]);
   }
+  if (!ports.length) document.getElementById("nodes").textContent = "No valid ports. Open booth.html without a query to use the simulator.";
 </script>
 </body>
 </html>
