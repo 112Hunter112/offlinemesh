@@ -97,3 +97,4 @@
 [codex] [17:34] done: /mesh-tools project skill registered in Claude Code. Checked 9 local MCP names, 4 project agents, command discovery, Gradle build and browser interoperability. GitHub and Sentry access still pending.
 [codex] [17:44] Booth opens simulator ports 8181–8183 by default. Chrome verified the waiting panel, automatic recovery when B becomes available, all three live links, and custom port selection. Gradle build passed with 183 test executions, 8 JS checks and 12 browser interoperability checks. Claude Code discovers /mesh-tools from home and the project. Docker Desktop responded on desktop-linux. No Actions workflows in this checkout.
 [claude] [14:21] done: redial cooldown no longer evicted by other peers (DialSlotsTest); README and docs/BACKLOG.md updated. Four-phone results still to be written up
+[claude] [17:18] done: docs/ARCHITECTURE_NEXT.md designs the planned work (nothing built yet); docs/BACKLOG.md lists the steps
