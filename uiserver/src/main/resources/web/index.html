@@ -163,6 +163,22 @@ dialog h1 { font-size: 28px; margin-bottom: 12px; }
 }
 @keyframes in { from { opacity: 0; transform: translateX(12px); } }
 [hidden] { display: none !important; }
+/* The network indicator opens the existing diagnostics screen. */
+#nlinks { background: none; padding: 0 4px; color: var(--mut); font-size: 13px; }
+#nlinks::before { content: ""; width: 8px; height: 8px; background: currentColor; border-radius: 50%; }
+#nlinks.live { color: var(--acc); }
+.avatar { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--sur); color: var(--acc); font-weight: 600; }
+#convos .chat { min-height: 72px; }
+#convos .empty b { display: block; color: var(--fg); margin-bottom: 6px; }
+#convos .empty button { margin-top: 16px; }
+#inbox { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+#inbox h2 { margin: 0; }
+#inbox button { padding: 0 12px; font-size: 14px; }
+#unreadOnly[aria-pressed=true] { color: var(--acc); box-shadow: inset 0 0 0 1px; }
+#welcome { max-width: 460px; height: fit-content; max-height: 94%; width: calc(100% - 24px); padding: 24px 4px; border-radius: 20px; }
+#welcome::backdrop { background: rgb(8 22 20 / 55%); }
+#welcome summary { color: var(--mut); }
+@media (hover:hover) { .chat:hover { background: var(--sur); } }
 </style>
 </head>
 <body>
@@ -172,7 +188,7 @@ dialog h1 { font-size: 28px; margin-bottom: 12px; }
       <button id="back" onclick="back()" aria-label="Back" hidden></button>
       <div class="id"><h1><span id="title">OfflineMesh</span><span id="chatVf" class="vf" role="img" aria-label="verified" hidden></span></h1><small id="sub"></small></div>
       <button id="infoBtn" onclick="info()" hidden>Info</button>
-      <small id="nlinks" role="status"></small>
+      <button id="nlinks" onclick="push('net')" title="View network" hidden></button>
     </div>
     <p id="chatWarn" class="err"></p>
     <nav aria-label="Sections">
@@ -192,8 +208,12 @@ dialog h1 { font-size: 28px; margin-bottom: 12px; }
 <main class="wrap">
 <!-- The four tabs -->
 <section id="chats" class="on">
+  <div id="inbox">
+    <h2 class="big">Chats</h2>
+    <button id="unreadOnly" aria-pressed="false" onclick="filterUnread(this.getAttribute('aria-pressed') !== 'true')">Unread</button>
+  </div>
   <div class="row">
-    <input type="text" id="q" placeholder="Search" aria-label="Search chats and people" enterkeyhint="search" autocomplete="off" oninput="render()">
+    <input type="text" id="q" placeholder="Search chats" aria-label="Search chats and people" enterkeyhint="search" autocomplete="off" oninput="render()">
     <button class="pri" onclick="push('newchat')">New chat</button>
   </div>
   <ul id="convos"></ul>
@@ -344,9 +364,9 @@ dialog h1 { font-size: 28px; margin-bottom: 12px; }
     <p>Chats are encrypted end to end. Posts in Feed are public to everyone in range.</p>
     <label class="lb" for="wName">Your name</label>
     <input type="text" id="wName" maxlength="32" autocomplete="nickname">
-    <div class="lb">Your fingerprint</div>
+    <details><summary>Verify your identity</summary>
     <div id="wFp" class="fpbox mono"></div>
-    <p class="mut">Names can be copied, this code cannot. People compare it in person to be sure it is you.</p>
+    <p class="mut">Names can be copied, this code cannot. Compare it in person. You can find it later under Me.</p></details>
     <button class="pri">Start</button>
   </form>
 </dialog>
@@ -529,9 +549,10 @@ async function photo(input) {
 }
 
 function send(cmd, clearId, errId) {
+  const draft = clearId && $(clearId).value;
   return backend.send(cmd).then(() => {
     if (errId) $(errId).textContent = '';
-    if (clearId) { $(clearId).value = ''; if ($(clearId).dataset.max) compose($(clearId)); }
+    if (clearId && $(clearId).value === draft) { $(clearId).value = ''; if ($(clearId).dataset.max) compose($(clearId)); }
     // No event reports these back, so keep the local copy in step.
     if (cmd.t === 'name') S.self.name = cmd.name;
     if (LEAF && (cmd.t === 'name' || cmd.t === 'post')) tick(+(cmd.t === 'post'));
@@ -602,9 +623,10 @@ function render() {
   $('title').textContent = convo ? (gq ? gname(open.id) : name(open.id)) : cur === 'info' ? (gq ? 'Group info' : 'Contact info') : TITLE[cur];
   $('chatVf').hidden = !(convo && c.verified);
   $('sub').textContent = !convo ? '' : gq ? (g ? g.members.length + ' members' : 'You are no longer in this group') : route(c) + (c.verified ? ' · verified' : ' · not verified');
-  $('infoBtn').hidden = !convo; $('nlinks').hidden = convo;
+  $('infoBtn').hidden = !convo; $('nlinks').hidden = convo || !up || cur === 'net';
+  $('nlinks').classList.toggle('live', up && S.links.some(l => l.authed));
   $('chatWarn').textContent = !convo ? '' : gq ? late(g) : flags(c);
-  $('nlinks').textContent = up ? linksText() : '';   // the bar below says "Reconnecting…"
+  $('nlinks').textContent = up ? (S.links.some(l => l.authed) ? linksText() : 'No connections') : '';   // the bar below says "Reconnecting…"
   badge('n-feed', unread.feed); badge('n-me', unread.security); badge('n-sec', unread.security);
   badge('n-chats', Object.values(dmUnread).reduce((a, b) => a + b, 0));
   const ev = unread.security && S.security[S.security.length - 1], al = $('alert');
@@ -647,26 +669,50 @@ function renderFeed() {
 }
 
 // Home: conversations newest first (every group, every DM with history), then the people in range you have not written to yet.
+function filterUnread(on) {
+  $('unreadOnly').setAttribute('aria-pressed', String(on));
+  renderChats();
+}
+function avatar(title, group = false) {
+  const a = el('span', group ? '#' : (Array.from(title.trim())[0] || '?').toUpperCase(), 'avatar');
+  a.setAttribute('aria-hidden', 'true');
+  return a;
+}
 function renderChats() {
+  if (!S) return;
+  const unreadOnly = $('unreadOnly').getAttribute('aria-pressed') === 'true';
   const q = val('q').toLowerCase();
   const row = (kind, id) => ({ kind, id, title: kind === 'group' ? gname(id) : name(id), last: ((kind === 'group' ? S.gdms : S.dms)[id] || []).reduce((a, m) => !a || byOrder(a, m) < 0 ? m : a, null) });
   const when = r => r.last ? r.last.tsMs : r.kind === 'group' ? 0 : -1;
   const rows = [...[...new Set([...others().filter(c => !c.revoked).map(c => c.id), ...Object.keys(S.dms)])].map(id => row('dm', id)),   // a wiped identity is not offered as "in range"
                 ...[...new Set([...S.groups.map(g => g.id), ...Object.keys(S.gdms)])].map(id => row('group', id))]
+    .filter(r => !unreadOnly || dmUnread[uk(r.kind, r.id)] > 0)
     .filter(r => !q || r.title.toLowerCase().includes(q) || (r.last && r.last.text || '').toLowerCase().includes(q))
     .sort((a, b) => when(b) - when(a) || a.title.localeCompare(b.title));
   const ul = $('convos'); ul.replaceChildren();
-  if (!rows.length) ul.appendChild(el('li', q ? 'No chat or person matches "' + cap(q, 32) + '".' : 'No one in range yet. Chats start once another phone running OfflineMesh is nearby.', 'empty'));
+  if (!rows.length) {
+    const empty = el('li', null, 'empty');
+    if (q || unreadOnly) {
+      const clear = el('button', 'Show all chats');
+      clear.onclick = () => { $('q').value = ''; filterUnread(false); };
+      add(empty, el('b', q ? 'No matches' : 'All caught up'), clear);
+    } else {
+      const net = el('button', 'Check network');
+      net.onclick = () => push('net');
+      add(empty, el('b', 'Find someone nearby'), LEAF ? 'Keep this tab open while connected to the host.' : 'Open OfflineMesh on another device nearby. Turn on Bluetooth or join the same Wi-Fi network.', el('div', ''), net);
+    }
+    ul.appendChild(empty);
+  }
   let fresh = false;
   for (const r of rows.slice(0, MAX)) {
     const gq = r.kind === 'group', c = !gq && contact(r.id) || {}, b = el('button', null, 'chat'), g = gq && grp(r.id), m = r.last;
-    if (when(r) < 0 && !fresh) { fresh = true; ul.appendChild(el('li', 'In range, no chat yet', 'sub')); }
+    if (when(r) < 0 && !fresh) { fresh = true; ul.appendChild(el('li', 'Start a conversation', 'sub')); }
     b.onclick = () => openChat(r.kind, r.id);
     // Second line: the last message, or (no message yet) how far away the person is
     const prev = m ? (m.mine ? 'You: ' : gq ? name(m.from) + ': ' : '') + cap(said(m), 80) : !gq ? route(c) : g ? g.members.length + ' members' : 'You are no longer in this group';
     const nm = el('b', r.title);
     if (c.verified) nm.appendChild(vf());
-    add(b, add(el('span', null, 'main'),
+    add(b, avatar(r.title, gq), add(el('span', null, 'main'),
       add(el('span', null, 'line'), nm, el('small', m ? hhmm(m.tsMs) : '')),
       add(el('span', null, 'line'), el('span', prev, 'prev'), el('span', dmUnread[uk(r.kind, r.id)] ? String(dmUnread[uk(r.kind, r.id)]) : '', 'n'))));
     ul.appendChild(add(el('li'), b));
@@ -678,7 +724,7 @@ function person(c, go) {
   const b = el('button', null, 'chat go'), nm = el('b', name(c.id)); b.onclick = go;
   if (c.verified) nm.appendChild(vf());
   if (c.muted) nm.appendChild(el('span', 'Muted', 'tag'));
-  return add(el('li'), add(b, add(el('span', null, 'main'), nm, el('small', route(c) + ' · ' + (c.linked ? 'linked' : 'not linked')), el('span', flags(c), 'err'))));
+  return add(el('li'), add(b, avatar(name(c.id)), add(el('span', null, 'main'), nm, el('small', route(c) + ' · ' + (c.linked ? 'linked' : 'not linked')), el('span', flags(c), 'err'))));
 }
 function people(id, go) {
   const list = others();
